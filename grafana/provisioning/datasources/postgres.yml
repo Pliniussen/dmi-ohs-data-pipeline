@@ -1,0 +1,24 @@
+# Grafana reads this at startup and creates the PostgreSQL datasource.
+# $POSTGRES_DB and $GRAFANA_DB_PASSWORD come from the grafana service's
+# environment in docker-compose.yml.
+apiVersion: 1
+
+datasources:
+  - name: DMI OHS
+    uid: dmi-ohs-postgres
+    type: grafana-postgresql-datasource
+    url: db:5432
+    user: grafana_reader
+    isDefault: true
+    # Managed by this file, so it cannot be changed in the Grafana UI.
+    editable: false
+    jsonData:
+      database: $POSTGRES_DB
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false
+      # Observations arrive every 10 minutes, so finer time buckets would
+      # only produce gaps.
+      timeInterval: 10m
+    secureJsonData:
+      password: $GRAFANA_DB_PASSWORD

@@ -1,0 +1,14 @@
+# Grafana loads every dashboard JSON file in /etc/grafana/dashboards, which
+# docker-compose.yml mounts from grafana/dashboards.
+apiVersion: 1
+
+providers:
+  - name: DMI OHS
+    folder: DMI OHS
+    type: file
+    disableDeletion: true
+    # The JSON file is the source of truth. Changes made in the UI cannot be
+    # saved; export the dashboard JSON and replace the file instead.
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards

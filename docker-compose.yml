@@ -51,6 +51,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - ./sample_data:/dmi-ohs-data-pipeline/sample_data:ro
+      # The dashboard tests run its SQL against the test database.
+      - ./grafana/dashboards:/dmi-ohs-data-pipeline/grafana/dashboards:ro
     command: pytest --cov=dmi_ohs
 
   db:
@@ -62,12 +64,15 @@ services:
       TEST_POSTGRES_DB: ${TEST_POSTGRES_DB:-dmi_ohs_test}
       POSTGRES_USER: ${POSTGRES_USER:-admin}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Password for grafana_reader, Grafana's read-only role.
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
     # No published port: other services reach the database as db:5432
     # on the Compose network.
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./database/schema.sql:/docker-entrypoint-initdb.d/001-schema.sql:ro
       - ./database/init-test-db.sh:/docker-entrypoint-initdb.d/002-test-db.sh:ro
+      - ./database/init-grafana-reader.sh:/docker-entrypoint-initdb.d/003-grafana-reader.sh:ro
 
     healthcheck:
       test:
@@ -95,6 +100,28 @@ services:
       - pgadmin_data:/var/lib/pgadmin
       - ./pgadmin/servers.json:/pgadmin4/servers.json:ro
 
+  grafana:
+    image: grafana/grafana:13.3.2
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # Only used when grafana_data is created; later changes are made in Grafana.
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/dmi-ohs.json
+      # Read by grafana/provisioning/datasources/postgres.yml.
+      POSTGRES_DB: ${POSTGRES_DB}
+      GRAFANA_DB_PASSWORD: ${GRAFANA_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/dashboards:/etc/grafana/dashboards:ro
+
 volumes:
   postgres_data:
   pgadmin_data:
+  grafana_data:

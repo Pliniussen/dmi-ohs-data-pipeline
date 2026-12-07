@@ -58,6 +58,9 @@ POSTGRES_PORT=5432
 TEST_POSTGRES_DB=dmi_ohs_test
 PGADMIN_USER_EMAIL=admin@example.com
 PGADMIN_PASSWORD=password
+GRAFANA_ADMIN_USER=admin
+GRAFANA_ADMIN_PASSWORD=password
+GRAFANA_DB_PASSWORD=password
 DMI_STATION_IDS=06120
 DMI_INITIAL_LOOKBACK_HOURS=24
 DMI_RUN_INTERVAL_MINUTES=10
@@ -76,6 +79,8 @@ Keep `POSTGRES_HOST=db`, `POSTGRES_PORT=5432` and `POSTGRES_USER=admin` as they 
 | `POSTGRES_USER` | `admin` | Database user. Keep `admin`: `pgadmin/servers.json` connects with that name and cannot read environment variables. |
 | `TEST_POSTGRES_DB` | `dmi_ohs_test` | Database used by the tests. Must differ from `POSTGRES_DB`. |
 | `PGADMIN_USER_EMAIL`, `PGADMIN_PASSWORD` | — | Login for the pgAdmin web interface. |
+| `GRAFANA_ADMIN_USER`, `GRAFANA_ADMIN_PASSWORD` | `admin`, — | Login for the Grafana web interface. Only used when the `grafana_data` volume is created; after that, change the password in Grafana. |
+| `GRAFANA_DB_PASSWORD` | — | Password of `grafana_reader`, the read-only database role Grafana connects with. Required: a new `postgres_data` volume fails to initialize without it. |
 
 `docker-compose.yml` passes these values into each container (`${POSTGRES_DB}` means "use the value from the environment or `.env`"), and `dmi_ohs/database.py` reads them.
 
@@ -99,6 +104,10 @@ Keep `POSTGRES_HOST=db`, `POSTGRES_PORT=5432` and `POSTGRES_USER=admin` as they 
     con4 -- saves data in --> n2["Volume: pgadmin_data"]
     img2 L_img2_con5_0@-- start --> con5["Service: collector"]
     con5 L_con5_con1_0@-. depends on .-> con1
+    dh -- download --> img4["Image: grafana/grafana"]
+    img4 -- start --> con6["Service: grafana"]
+    con6 -. depends on .-> con1
+    con6 -- saves data in --> n3["Volume: grafana_data"]
 
     dh@{ shape: cloud}
     img1@{ shape: subproc}
@@ -110,8 +119,11 @@ Keep `POSTGRES_HOST=db`, `POSTGRES_PORT=5432` and `POSTGRES_USER=admin` as they 
     con3@{ shape: rounded}
     con4@{ shape: rounded}
     con5@{ shape: rounded}
+    img4@{ shape: subproc}
+    con6@{ shape: rounded}
     n1@{ shape: cyl}
     n2@{ shape: cyl}
+    n3@{ shape: cyl}
     style dh fill:#BBDEFB,stroke:#2962FF,color:#000000
     style img1 fill:#FFCDD2,stroke:#D50000,color:#000000
     style img3 fill:#FFCDD2,stroke:#D50000,color:#000000
@@ -124,26 +136,31 @@ Keep `POSTGRES_HOST=db`, `POSTGRES_PORT=5432` and `POSTGRES_USER=admin` as they 
     style con5 fill:#C8E6C9,stroke:#00C853,color:#000000
     style n1 fill:#E1BEE7,color:#000000,stroke:#AA00FF
     style n2 fill:#E1BEE7,stroke:#AA00FF,color:#000000
+    style img4 fill:#FFCDD2,stroke:#D50000,color:#000000
+    style con6 fill:#C8E6C9,stroke:#00C853,color:#000000
+    style n3 fill:#E1BEE7,stroke:#AA00FF,color:#000000
     linkStyle 6 stroke:#cccccc,fill:none
     linkStyle 7 stroke:#cccccc,fill:none
     linkStyle 9 stroke:#cccccc,fill:none
     linkStyle 13 stroke:#cccccc,fill:none
+    linkStyle 16 stroke:#cccccc,fill:none
 
 ```
 
-Docker Compose reads `docker-compose.yml` and starts the containers described there. The system has five services:
+Docker Compose reads `docker-compose.yml` and starts the containers described there. The system has six services:
 
 - `app` runs the pipeline once and exits.
 - `collector` runs the pipeline on a schedule, every `DMI_RUN_INTERVAL_MINUTES` minutes.
 - `tests` runs pytest.
 - `db` runs PostgreSQL, the database server.
 - `pgadmin` runs pgAdmin, a web interface for browsing the database and running queries. It does not store the pipeline's data.
+- `grafana` runs Grafana, which shows the collected observations as a dashboard of charts. It reads the database as a read-only user and does not store the pipeline's data.
 
-`app`, `collector` and `tests` use the same application image, built from `Dockerfile`. `db` and `pgadmin` start from images downloaded from Docker Hub (`postgres:16` and `dpage/pgadmin4`).
+`app`, `collector` and `tests` use the same application image, built from `Dockerfile`. `db`, `pgadmin` and `grafana` start from images downloaded from Docker Hub (`postgres:16`, `dpage/pgadmin4` and `grafana/grafana`).
 
-PostgreSQL stores the files for all its databases in the `postgres_data` volume, a Docker-managed persistent volume mounted at its data directory. It is storage used by the server, not something to connect to or edit by hand. pgAdmin stores its settings in the `pgadmin_data` volume.
+PostgreSQL stores the files for all its databases in the `postgres_data` volume, a Docker-managed persistent volume mounted at its data directory. It is storage used by the server, not something to connect to or edit by hand. pgAdmin stores its settings in the `pgadmin_data` volume, and Grafana stores its users and settings in the `grafana_data` volume.
 
-The PostgreSQL port is not published to the host. Everything that uses the database runs as a Compose service and reaches it as `db:5432` on the Compose network. A future dashboard should do the same, connecting to `db:5432` and publishing only its own web port (e.g. `127.0.0.1:3000:3000`). pgAdmin (port 8080) is only reachable from your own machine (`127.0.0.1`), not from other machines on the network.
+The PostgreSQL port is not published to the host. Everything that uses the database runs as a Compose service and reaches it as `db:5432` on the Compose network. Grafana does the same, connecting to `db:5432`. pgAdmin (port 8080) and Grafana (port 3000) are only reachable from your own machine (`127.0.0.1`), not from other machines on the network.
 
 ## Files
 
@@ -151,7 +168,7 @@ The PostgreSQL port is not published to the host. Everything that uses the datab
 - `tests/` contains the tests run by the `tests` service:
   - `tests/unit/` tests code within the application, without a database.
   - `tests/integration/` tests against PostgreSQL, including loading, repeated loads and rollback on errors.
-- `database/` contains the schema (`schema.sql`) and the script that creates the test database (`init-test-db.sh`).
+- `database/` contains the schema (`schema.sql`), the script that creates the test database (`init-test-db.sh`) and the script that creates Grafana's read-only role (`init-grafana-reader.sh`).
 - `reference_data/` contains the local DMI parameter catalog.
 - `sample_data/` contains saved API responses, used by the tests and with `--file`.
 - `requirements.txt` lists the libraries needed to run the application.
@@ -160,6 +177,7 @@ The PostgreSQL port is not published to the host. Everything that uses the datab
 - `.dockerignore` lists files that should not be copied into Docker images.
 - `.devcontainer/` contains the Dev Container configuration.
 - `pgadmin/` contains the pgAdmin configuration.
+- `grafana/` contains the Grafana datasource and dashboard settings (`provisioning/`) and the dashboard itself (`dashboards/dmi-ohs.json`).
 
 ---
 
@@ -224,6 +242,25 @@ The tests use their own database; see [Test database](#test-database).
 4. The connection to the database is already configured. When you connect, enter `POSTGRES_PASSWORD` from `.env`.
 
 To use `psql` instead, run `docker compose exec db psql -U admin -d postgres_db`.
+
+## Grafana
+
+Grafana shows the collected observations as a dashboard.
+
+1. Run `docker compose up -d grafana`.
+2. Open http://localhost:3000/ in your browser.
+3. Log in with `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD` from `.env`. The *DMI weather observations* dashboard opens as the home page.
+
+The dashboard shows the latest values, a data age indicator, and charts of temperature, wind, pressure, humidity, visibility and cloud cover. It also shows observations per hour, where a short or missing bar is a gap in the data, and a table of the latest value of every parameter with its unit and, for coded values, their meaning. Choose the station at the top and the time range at the top right. It refreshes every 5 minutes, and the collector loads new data every 10.
+
+Charts average the data into time buckets that grow with the time range (never shorter than the 10-minute observation interval). Gusts use the highest value in each bucket instead of the average.
+
+How it is set up:
+
+- Grafana connects as `grafana_reader`, a role that can only read and whose queries stop after 30 seconds. Dashboard queries are SQL that anyone logged in to Grafana can edit, so it does not use the admin role. `database/init-grafana-reader.sh` creates the role when a new volume is initialized.
+- **On an existing volume**, such as one created before Grafana was added, create the role once with `docker compose exec db sh /docker-entrypoint-initdb.d/003-grafana-reader.sh`. Run the same command after changing `GRAFANA_DB_PASSWORD`. Restart Grafana afterwards with `docker compose restart grafana`.
+- The datasource and the dashboard are loaded from `grafana/` at startup, so they are in git and identical on every machine. The dashboard cannot be saved from the UI. To change it, edit it in Grafana, export it with *Export → Export as JSON*, replace `grafana/dashboards/dmi-ohs.json`, and run `docker compose restart grafana`.
+- `tests/integration/test_dashboard.py` runs every dashboard query against the test database with the sample data, so a broken query or misspelt parameter ID fails the tests.
 
 ---
 
@@ -354,7 +391,7 @@ The pipeline currently loads outdoor observations from the DMI stations in `DMI_
 
 ## Initialization
 
-Docker mounts `database/schema.sql` into PostgreSQL's `/docker-entrypoint-initdb.d` folder. When the `postgres_data` volume is first initialized, PostgreSQL creates the database named by `POSTGRES_DB` and runs the schema against it. `database/init-test-db.sh` then creates the test database named by `TEST_POSTGRES_DB` and applies the same schema to it. The `db` health check verifies that the test schema exists before Compose starts dependent services.
+Docker mounts `database/schema.sql` into PostgreSQL's `/docker-entrypoint-initdb.d` folder. When the `postgres_data` volume is first initialized, PostgreSQL creates the database named by `POSTGRES_DB` and runs the schema against it. `database/init-test-db.sh` then creates the test database named by `TEST_POSTGRES_DB` and applies the same schema to it, and `database/init-grafana-reader.sh` creates Grafana's read-only role (see [Grafana](#grafana)). The `db` health check verifies that the test schema exists before Compose starts dependent services.
 
 PostgreSQL only runs these files when its data directory is empty. An existing volume is not updated when `schema.sql` changes. During this early development phase, schema changes are applied by deleting the volume and creating it again:
 
@@ -480,6 +517,7 @@ docker compose logs -f collector         # follow the collector's output
 docker compose stop collector            # stop scheduled collection
 docker compose run --build --rm tests    # run pytest against the test database
 docker compose up -d pgadmin             # pgAdmin at http://localhost:8080
+docker compose up -d grafana             # Grafana dashboard at http://localhost:3000
 docker compose exec db psql -U admin -d postgres_db   # open psql on the app database
 docker compose down                      # stop services
 docker compose down -v                   # stop services and DELETE volumes (all data)
@@ -504,6 +542,7 @@ docker volume ls                         # list all volumes
 - Incremental fetching from the DMI observation API with pagination, timeouts and retries.
 - A command-line pipeline that fetches from the API by default or loads a JSON file with `--file`.
 - Scheduled collection with the `collector` service.
+- A Grafana dashboard of the collected data, read through a read-only database role.
 - Unit and integration tests (see [Run the tests](#run-the-tests)).
 
 Latest test run, 2026-12-07 (`docker compose run --build --rm tests`): all 104 tests passed against PostgreSQL, with 98% coverage (356 statements, 6 missed).
@@ -530,10 +569,9 @@ Verified on 2026-12-07 (WSL, existing volume):
 
 ## Next steps
 
-1. Build the visualisation dashboard as a Compose service that reads from `db:5432`.
-2. Decide whether catalog synchronization should remove database entries that are no longer in the local catalog.
-3. Enforce the 95% coverage target if it remains a project requirement, and add continuous integration.
-4. Add the indoor source/device model when the building hardware is available.
+1. Decide whether catalog synchronization should remove database entries that are no longer in the local catalog.
+2. Enforce the 95% coverage target if it remains a project requirement, and add continuous integration.
+3. Add the indoor source/device model when the building hardware is available.
 
 ---
 

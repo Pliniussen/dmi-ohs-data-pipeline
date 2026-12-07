@@ -1,0 +1,982 @@
+{
+  "uid": "dmi-ohs-weather",
+  "title": "DMI weather observations",
+  "description": "Observations collected from the DMI API by the dmi-ohs pipeline.",
+  "tags": [
+    "dmi",
+    "weather"
+  ],
+  "timezone": "browser",
+  "editable": true,
+  "graphTooltip": 1,
+  "refresh": "5m",
+  "time": {
+    "from": "now-7d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "schemaVersion": 39,
+  "version": 1,
+  "links": [],
+  "annotations": {
+    "list": []
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "station",
+        "label": "Station",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-postgresql-datasource",
+          "uid": "dmi-ohs-postgres"
+        },
+        "definition": "SELECT station_id FROM stations ORDER BY station_id",
+        "query": "SELECT station_id FROM stations ORDER BY station_id",
+        "refresh": 1,
+        "sort": 1,
+        "multi": false,
+        "includeAll": false,
+        "current": {
+          "selected": true,
+          "text": "06120",
+          "value": "06120"
+        },
+        "options": [],
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Air temperature",
+      "description": "Latest air temperature, 2 m above ground (temp_dry).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS \"time\", value\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'temp_dry' AND value IS NOT NULL\nORDER BY observed_at DESC\nLIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Humidity",
+      "description": "Latest relative humidity, 2 m above ground (humidity).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS \"time\", value\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'humidity' AND value IS NOT NULL\nORDER BY observed_at DESC\nLIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Pressure (sea level)",
+      "description": "Latest air pressure reduced to mean sea level (pressure_at_sea).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pressurehpa",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS \"time\", value\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'pressure_at_sea' AND value IS NOT NULL\nORDER BY observed_at DESC\nLIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Wind speed",
+      "description": "Latest 10-minute mean wind speed, 10 m above ground (wind_speed).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "velocityms",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS \"time\", value\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'wind_speed' AND value IS NOT NULL\nORDER BY observed_at DESC\nLIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Cloud cover",
+      "description": "Latest cloud cover (cloud_cover). Code 112, sky obscured, is left out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 1,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^value$/",
+          "values": false
+        },
+        "colorMode": "none",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT observed_at AS \"time\", value\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'cloud_cover' AND value IS NOT NULL AND value <= 100\nORDER BY observed_at DESC\nLIMIT 1"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Data age",
+      "description": "Time since the newest stored observation for this station. Green under 30 minutes, orange under 1 hour, red after that: the collector may have stopped.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "decimals": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1800
+              },
+              {
+                "color": "red",
+                "value": 3600
+              }
+            ]
+          },
+          "color": {
+            "mode": "thresholds"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT extract(epoch FROM now() - max(observed_at)) AS \"Data age\"\nFROM observations\nWHERE station_id = '$station'"
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Temperature",
+      "description": "Air temperature and dew point, 2 m above ground. When they are close, the air is near saturation (fog or rain is likely).",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "celsius",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": null
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Air temperature\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'temp_dry'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Dew point\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'temp_dew'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Wind",
+      "description": "10-minute mean wind speed, and the highest 3-second mean (gust), 10 m above ground.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 4,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "velocityms",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": 0
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Mean wind\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'wind_speed'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), max(value) AS \"Gust\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'wind_max'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Pressure (sea level)",
+      "description": "Air pressure reduced to mean sea level. Falling pressure often means worsening weather.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "pressurehpa",
+          "decimals": 1,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": null
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Pressure\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'pressure_at_sea'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "Humidity",
+      "description": "Relative humidity, 2 m above ground.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 12,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": 0,
+            "axisSoftMax": 100
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Relative humidity\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'humidity'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Visibility",
+      "description": "Present visibility.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "lengthm",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": 0
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Visibility\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'visibility'\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "Cloud cover",
+      "description": "Fraction of the sky covered by cloud, reported in steps of one okta (an eighth of the sky). Code 112, sky obscured, is left out.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 20,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 20,
+            "spanNulls": false,
+            "showPoints": "never",
+            "axisSoftMin": 0,
+            "axisSoftMax": 100
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, $__interval), avg(value) AS \"Cloud cover\"\nFROM observations\nWHERE station_id = '$station' AND parameter_id = 'cloud_cover' AND value <= 100\n  AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Observations per hour",
+      "description": "Rows stored per hour: about 80-92 for station 06120. A missing or short bar is a gap in the collected data.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "decimals": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 60,
+            "lineWidth": 1,
+            "showPoints": "never",
+            "axisSoftMin": 0
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT $__timeGroupAlias(observed_at, '1h'), count(*) AS \"Observations\"\nFROM observations\nWHERE station_id = '$station' AND $__timeFilter(observed_at)\nGROUP BY 1\nORDER BY 1"
+        }
+      ],
+      "interval": "10m"
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Latest value per parameter",
+      "description": "The newest value of every parameter in the selected time range, with its unit from the catalog and, for coded values, their meaning.",
+      "datasource": {
+        "type": "grafana-postgresql-datasource",
+        "uid": "dmi-ohs-postgres"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 28,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "text",
+                "value": null
+              }
+            ]
+          },
+          "color": {
+            "mode": "palette-classic"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Meaning"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-postgresql-datasource",
+            "uid": "dmi-ohs-postgres"
+          },
+          "editorMode": "code",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT DISTINCT ON (o.parameter_id)\n    o.parameter_id AS \"Parameter\",\n    o.value AS \"Value\",\n    p.unit AS \"Unit\",\n    c.description AS \"Meaning\",\n    o.observed_at AS \"Observed\"\nFROM observations o\nJOIN parameters p ON p.parameter_id = o.parameter_id\nLEFT JOIN parameter_value_codes c\n    ON c.parameter_id = o.parameter_id AND c.code = o.value\nWHERE o.station_id = '$station' AND $__timeFilter(o.observed_at)\nORDER BY o.parameter_id, o.observed_at DESC"
+        }
+      ],
+      "interval": "10m"
+    }
+  ]
+}
