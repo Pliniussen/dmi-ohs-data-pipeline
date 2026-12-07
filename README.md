@@ -199,8 +199,9 @@ How the collector behaves:
 - Runs keep a fixed rhythm. The next run starts one interval after the previous one started, and a run that takes longer than the interval skips the slots it overran instead of running several times back to back.
 - The settings are checked once at startup, so a bad `.env` stops the collector immediately with an error.
 - A run that fails because of the DMI API or the database is reported as a warning, and the collector tries again at the next run.
-- Any other error, such as a bug in the code, stops the process, and Docker does not restart it (`restart: "no"`). The container then shows as *Exited* in Docker Desktop, and `docker compose logs collector` shows the error.
-- The collector does **not** start on its own after a PC or Docker Desktop restart. Start it again with `docker compose up -d collector`. No data is lost in the meantime: the first run fetches everything from the newest stored observation onwards.
+- Any other error, such as a bug in the code, stops the process, and Docker starts it again (`restart: unless-stopped`). `docker compose logs collector` shows the error. A bug that happens on every start therefore makes the container restart repeatedly, with Docker waiting longer between attempts.
+- The collector and `db` start again on their own after a PC or Docker Desktop restart, if they were running before. Only `docker compose stop collector` (or `down`) keeps the collector stopped. No data is lost while it is down: the first run fetches everything from the newest stored observation onwards.
+- A container created before a change to `docker-compose.yml` keeps its old settings until it is recreated, for example with `docker compose up -d --build collector`.
 - `init: true` passes `docker compose stop`'s signal on to Python, so the collector stops straight away instead of after Docker's 10-second timeout. `PYTHONUNBUFFERED=1` in `Dockerfile` makes output appear in the log immediately.
 - `--every` and `--file` cannot be combined. `app` and `collector` can run at the same time, because every load is an upsert.
 
@@ -211,7 +212,7 @@ How the collector behaves:
    - The application image is built, and the `tests` service is started. `--rm` removes the container when the tests are done.
 2. Run `docker compose down` to stop `db`. It is started automatically with `tests`, but not stopped automatically, because other services such as `app` may depend on it.
 
-The tests cover parsing, input and catalog validation, settings, file errors, the scheduling loop and the API client (using a fake HTTP session, so nothing is fetched from the internet). The PostgreSQL integration tests cover connectivity, loading, repeat loads, rollback, warnings, per-station failures (API and database errors) and the incremental fetch window. The integration tests need the database connection from the Compose environment.
+The tests cover parsing, input and catalog validation, settings, file errors, the scheduling loop and the API client (using a fake HTTP session, so nothing is fetched from the internet). The PostgreSQL integration tests cover connectivity, loading, repeat loads, skipping unchanged rows, rollback, warnings, per-station failures (API and database errors) and the incremental fetch window. The integration tests need the database connection from the Compose environment.
 
 The tests use their own database; see [Test database](#test-database).
 
@@ -237,7 +238,7 @@ To use `psql` instead, run `docker compose exec db psql -U admin -d postgres_db`
    - Requests time out and are retried with backoff on rate limits, server errors and dropped connections.
 2. Validate and normalize the features into station and observation records.
 3. Skip observations whose `parameterId` is missing from `reference_data/dmi-parameter-catalog.json`, with a warning.
-4. Upsert parameter metadata, value-code descriptions, stations and observations into PostgreSQL in one transaction.
+4. Upsert parameter metadata and value-code descriptions once per run, in their own transaction. Then upsert each station and its observations in one transaction per station. A row whose stored values already match is left untouched, so the overlap re-fetched each run causes no writes.
 5. Print warnings, then the number of input rows submitted to each table's upsert. These are not counts of rows newly inserted or changed. If the API has no new observations, a message is printed and nothing is loaded.
 
 Settings errors and an unreadable or invalid `--file` give a clean error message without a traceback.
@@ -260,7 +261,9 @@ The parameter catalog is local reference data derived from DMI documentation. It
 - **Warn about duplicate measurements, don't prevent them.** It is not yet known whether DMI keeps the same observation ID when it corrects a value. If duplicates show up in practice, add a unique constraint on `(station_id, parameter_id, observed_at)` and change the observation upsert to target it. That is a schema change.
 - **One transaction per station.** A station that fails (API error, bad data or a database error) does not roll back or block the others. The run still exits with an error, so a scheduler can notice.
 - **Scheduling as a Python loop in a Compose service, not cron or a host scheduler.** The loop is plain Python and unit-tested, needs no extra image, and shows up in Docker Desktop next to the other services. It keeps going when a run fails because of the API or the database; any other error stops it, so a bug shows up as an exited container.
-- **The collector is started by hand (`restart: "no"`).** When Docker restarts containers itself, it doesn't go through Compose, so `depends_on` is ignored and `db` stays stopped. That rules out `unless-stopped`, and also `on-failure`: tested on 2026-10-29, a Docker Desktop restart kills the containers with exit code 255, Docker counts that as a failure, and it brought the collector back without `db`. Starting it with `docker compose up -d collector` always starts `db` first. The cost is that a crash from a bug is not restarted, but API and database problems don't crash the loop. Not running costs no data, because the next run fills the gap from the newest stored row.
+- **The collector and `db` both use `restart: unless-stopped`.** When Docker restarts containers itself, it doesn't go through Compose, so `depends_on` is ignored. On 2026-10-29, with a restart policy on the collector only, a Docker Desktop restart brought the collector back without `db`, because `db` had no policy. Giving `db` the same policy brings both back. If the collector starts before `db` accepts connections, that run fails with a database error, which the loop survives, and the next run loads normally. Not running costs no data, because the next run fills the gap from the newest stored row.
+- **Skip rewriting unchanged rows.** Every upsert has a `WHERE ... IS DISTINCT FROM` clause. Without it, `ON CONFLICT DO UPDATE` writes a new copy of every row it matches, even an identical one, and the one-hour overlap would rewrite about 90 rows per station every run.
+- **The catalog is upserted once per run, not per station.** It is static reference data, so writing it again for each station only repeated the same work.
 
 ## DMI API behaviour
 
@@ -497,13 +500,13 @@ docker volume ls                         # list all volumes
 - Schema bootstrap through PostgreSQL's initialization directory, with a separate test database.
 - JSON parsing and validation for observation features, station coordinates, timestamps and values.
 - Validation of the catalog's structure, and skipping (with a warning) of observations whose parameter is missing from it.
-- Transactional, idempotent upserts for catalog data, stations and observations, with warnings for moved stations and duplicate measurements.
+- Transactional, idempotent upserts for catalog data, stations and observations that skip unchanged rows, with warnings for moved stations and duplicate measurements.
 - Incremental fetching from the DMI observation API with pagination, timeouts and retries.
 - A command-line pipeline that fetches from the API by default or loads a JSON file with `--file`.
 - Scheduled collection with the `collector` service.
 - Unit and integration tests (see [Run the tests](#run-the-tests)).
 
-Latest test run, 2026-10-29 (`docker compose run --build --rm tests`): all 100 tests passed against PostgreSQL, with 98% coverage (339 statements, 6 missed).
+Latest test run, 2026-12-07 (`docker compose run --build --rm tests`): all 104 tests passed against PostgreSQL, with 98% coverage (356 statements, 6 missed).
 
 Verified on 2026-10-29 (WSL, fresh volume):
 
@@ -511,9 +514,14 @@ Verified on 2026-10-29 (WSL, fresh volume):
 - Queries A–D in [Checking the data](#checking-the-data) found no gaps and no duplicate measurements. The longest publishing delay was 36 s.
 - The `collector` service ran in Docker and logged each run followed by the next run time, 10 minutes later. With `restart: on-failure` it came back by itself, without `db`, after a Docker Desktop restart (see the [design decisions](#design-decisions)). With `restart: "no"` it stayed stopped after a restart, and the next manual start filled the gap.
 
+Verified on 2026-12-07 (WSL, existing volume):
+
+- With `restart: unless-stopped` on both the collector and `db`, both came back by themselves after two Docker Desktop restarts (Docker Desktop's own restart, and a force close from the system tray). The collector's first run after each restart loaded normally.
+- The first collector run after a pause of about 38 days loaded 79,368 observations in one run, over 8 API pages.
+
 ## Known limitations
 
-- Scheduled collection runs only while the `collector` service is running. It has to be started again after a PC or Docker Desktop restart; nothing is lost, but the data is not current until it runs.
+- Scheduled collection runs only while the `collector` service is running. After a PC or Docker Desktop restart it comes back by itself if it was running; if it was stopped, nothing is lost, but the data is not current until it runs again.
 - Duplicate measurements under different observation IDs are reported but not resolved.
 - PostgreSQL initialization files bootstrap new volumes only. Existing volumes are not updated automatically when the schema changes.
 - Catalog entries are upserted when present, but entries removed from the local catalog are not deleted from PostgreSQL.

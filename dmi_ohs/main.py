@@ -10,15 +10,16 @@ from pathlib import Path
 
 import psycopg
 
-from dmi_ohs.api import FetchError, fetch_observations
+from dmi_ohs.api import FetchError, fetch_observations, make_session
 from dmi_ohs.database import get_connection
 from dmi_ohs.extract_transform import (
     ExtractError,
+    ParsedObservations,
     filter_known_parameters,
     load_catalog,
     parse_observations,
 )
-from dmi_ohs.load import LoadResult, latest_observed_at, load
+from dmi_ohs.load import CatalogResult, LoadResult, latest_observed_at, load, upsert_catalog
 
 # Re-fetch this much before the newest stored observation, to pick up rows
 # that arrived late. The upserts make the overlap harmless.
@@ -82,8 +83,8 @@ def fetch_window(connection, station_id: str, lookback: timedelta, now: datetime
     return start, now
 
 
-def load_payload(connection, payload: dict, catalog: dict) -> LoadResult:
-    """Parse, filter and load one payload, printing any warnings."""
+def prepare(payload: dict, catalog: dict) -> ParsedObservations:
+    """Parse one payload and drop parameters missing from the catalog, printing any warnings."""
     parsed = parse_observations(payload)
     for message in parsed.warnings:
         warn(message)
@@ -93,33 +94,47 @@ def load_payload(connection, payload: dict, catalog: dict) -> LoadResult:
             f"skipped {len(parsed.observations) - len(kept)} observations with parameters "
             f"missing from catalog: {', '.join(unknown)}"
         )
+    return replace(parsed, observations=kept)
 
-    result = load(connection, replace(parsed, observations=kept), catalog)
+
+def load_and_warn(connection, parsed: ParsedObservations) -> LoadResult:
+    """Load prepared observations and print the load's warnings."""
+    result = load(connection, parsed)
     for message in result.warnings:
         warn(message)
     return result
 
 
+def load_payload(connection, payload: dict, catalog: dict) -> LoadResult:
+    """Parse, filter and load one payload, printing any warnings."""
+    return load_and_warn(connection, prepare(payload, catalog))
+
+
 def describe(result: LoadResult) -> str:
-    return (
-        f"loaded {result.observations} observations, {result.stations} stations, "
-        f"{result.parameters} parameters, {result.value_codes} value codes."
-    )
+    return f"loaded {result.observations} observations, {result.stations} stations."
+
+
+def store_catalog(connection, catalog: dict) -> CatalogResult:
+    """Upsert the catalog once for the run and print how much was submitted."""
+    result = upsert_catalog(connection, catalog)
+    print(f"Catalog: {result.parameters} parameters, {result.value_codes} value codes.")
+    return result
 
 
 def run_file(input_path: Path) -> LoadResult:
     """Load observations from a saved JSON file."""
     catalog = load_catalog()
+    # Check the whole file before connecting, so bad input writes nothing.
     try:
         payload = json.loads(input_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as error:
+        parsed = prepare(payload, catalog)
+    except (OSError, ValueError, ExtractError) as error:
         # ValueError covers invalid JSON.
         raise PipelineError(f"{input_path}: {error}") from error
     connection = get_connection()
     try:
-        result = load_payload(connection, payload, catalog)
-    except ExtractError as error:
-        raise PipelineError(f"{input_path}: {error}") from error
+        store_catalog(connection, catalog)
+        result = load_and_warn(connection, parsed)
     finally:
         connection.close()
     print(f"{input_path.name}: {describe(result)}")
@@ -129,10 +144,11 @@ def run_file(input_path: Path) -> LoadResult:
 def run_api(fetch=fetch_observations) -> dict[str, LoadResult | None]:
     """Fetch and load new observations for every station in DMI_STATION_IDS.
 
-    Each station is loaded in its own transaction, so a failing station does
-    not stop the others. Returns each station's result, or None when the API
-    had no new observations for it. Raises PipelineError afterwards if any
-    station failed.
+    The catalog is upserted once first. Each station is then loaded in its
+    own transaction, so a failing station does not stop the others. All
+    stations share one HTTP session, so its connection is reused. Returns
+    each station's result, or None when the API had no new observations for
+    it. Raises PipelineError afterwards if any station failed.
     """
     station_ids = station_ids_from_env()
     lookback = lookback_from_env()
@@ -141,11 +157,13 @@ def run_api(fetch=fetch_observations) -> dict[str, LoadResult | None]:
     failed: list[str] = []
 
     connection = get_connection()
+    session = make_session()
     try:
+        store_catalog(connection, catalog)
         for station_id in station_ids:
             try:
                 start, end = fetch_window(connection, station_id, lookback, datetime.now(timezone.utc))
-                payload = fetch(station_id, start, end)
+                payload = fetch(station_id, start, end, session=session)
                 if not payload["features"]:
                     print(f"Station {station_id}: no new observations from {start} to {end}.")
                     results[station_id] = None
@@ -160,6 +178,7 @@ def run_api(fetch=fetch_observations) -> dict[str, LoadResult | None]:
             print(f"Station {station_id}: {describe(result)}")
             results[station_id] = result
     finally:
+        session.close()
         connection.close()
 
     if failed:

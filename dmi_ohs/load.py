@@ -3,6 +3,11 @@ from datetime import datetime
 
 from dmi_ohs.extract_transform import ParsedObservations
 
+# Every upsert ends with a WHERE ... IS DISTINCT FROM clause, so a row whose
+# stored values already match is left alone instead of being rewritten. Each
+# run re-fetches an hour of observations, and without the clause PostgreSQL
+# would write a new copy of every one of those rows.
+
 UPSERT_PARAMETER = """
     INSERT INTO parameters (parameter_id, description, unit, frequency)
     VALUES (%s, %s, %s, %s)
@@ -10,6 +15,8 @@ UPSERT_PARAMETER = """
         description = EXCLUDED.description,
         unit = EXCLUDED.unit,
         frequency = EXCLUDED.frequency
+    WHERE (parameters.description, parameters.unit, parameters.frequency)
+        IS DISTINCT FROM (EXCLUDED.description, EXCLUDED.unit, EXCLUDED.frequency)
 """
 
 UPSERT_VALUE_CODE = """
@@ -17,6 +24,7 @@ UPSERT_VALUE_CODE = """
     VALUES (%s, %s, %s)
     ON CONFLICT (parameter_id, code) DO UPDATE SET
         description = EXCLUDED.description
+    WHERE parameter_value_codes.description IS DISTINCT FROM EXCLUDED.description
 """
 
 SELECT_STATIONS = """
@@ -31,6 +39,8 @@ UPSERT_STATION = """
     ON CONFLICT (station_id) DO UPDATE SET
         longitude = EXCLUDED.longitude,
         latitude = EXCLUDED.latitude
+    WHERE (stations.longitude, stations.latitude)
+        IS DISTINCT FROM (EXCLUDED.longitude, EXCLUDED.latitude)
 """
 
 UPSERT_OBSERVATION = """
@@ -43,6 +53,10 @@ UPSERT_OBSERVATION = """
         observed_at = EXCLUDED.observed_at,
         created_at = EXCLUDED.created_at,
         value = EXCLUDED.value
+    WHERE (observations.station_id, observations.parameter_id, observations.observed_at,
+           observations.created_at, observations.value)
+        IS DISTINCT FROM (EXCLUDED.station_id, EXCLUDED.parameter_id, EXCLUDED.observed_at,
+                          EXCLUDED.created_at, EXCLUDED.value)
 """
 
 # Rows with different IDs that describe the same measurement, e.g. if DMI
@@ -62,11 +76,17 @@ SELECT_LATEST_OBSERVED_AT = """
 
 
 @dataclass(frozen=True)
-class LoadResult:
-    """How many input rows were submitted to upsert per table, plus any warnings."""
+class CatalogResult:
+    """How many catalog rows were submitted to upsert per table."""
 
     parameters: int
     value_codes: int
+
+
+@dataclass(frozen=True)
+class LoadResult:
+    """How many input rows were submitted to upsert per table, plus any warnings."""
+
     stations: int
     observations: int
     warnings: list[str] = field(default_factory=list)
@@ -82,13 +102,12 @@ def latest_observed_at(connection, station_id: str) -> datetime | None:
             return cursor.fetchone()[0]
 
 
-def load(connection, parsed: ParsedObservations, catalog: dict) -> LoadResult:
-    """Upsert catalog reference data, stations and observations in one transaction.
+def upsert_catalog(connection, catalog: dict) -> CatalogResult:
+    """Upsert the catalog's parameters and value codes in one transaction.
 
-    Rows are written parents-first because of the foreign keys. Any failure
-    rolls the whole load back, and re-running the same load is harmless
-    because every statement is an upsert. Moved stations and duplicate
-    measurements are written anyway and reported as warnings.
+    The catalog is static, so this runs once per run rather than once per
+    station. It must run before load(), because observations reference
+    parameters by foreign key.
     """
     parameter_rows = [
         (parameter_id, " ".join(meta["description"]), meta["unit"], meta["frequency"])
@@ -99,6 +118,22 @@ def load(connection, parsed: ParsedObservations, catalog: dict) -> LoadResult:
         for parameter_id, codes in catalog["code_sets"].items()
         for code, description in codes.items()
     ]
+    with connection.transaction():
+        with connection.cursor() as cursor:
+            cursor.executemany(UPSERT_PARAMETER, parameter_rows)
+            cursor.executemany(UPSERT_VALUE_CODE, code_rows)
+    return CatalogResult(parameters=len(parameter_rows), value_codes=len(code_rows))
+
+
+def load(connection, parsed: ParsedObservations) -> LoadResult:
+    """Upsert stations and observations in one transaction.
+
+    Stations are written before observations because of the foreign key, and
+    every parameter must already be stored by upsert_catalog(). Any failure
+    rolls the whole load back, and re-running the same load is harmless
+    because every statement is an upsert. Moved stations and duplicate
+    measurements are written anyway and reported as warnings.
+    """
     station_rows = [
         (s.station_id, s.longitude, s.latitude)
         for s in parsed.stations
@@ -113,9 +148,6 @@ def load(connection, parsed: ParsedObservations, catalog: dict) -> LoadResult:
     # transaction() commits on success and rolls back if anything raises.
     with connection.transaction():
         with connection.cursor() as cursor:
-            cursor.executemany(UPSERT_PARAMETER, parameter_rows)
-            cursor.executemany(UPSERT_VALUE_CODE, code_rows)
-
             cursor.execute(SELECT_STATIONS, (station_ids,))
             stored = {row[0]: (row[1], row[2]) for row in cursor.fetchall()}
             for s in parsed.stations:
@@ -145,8 +177,6 @@ def load(connection, parsed: ParsedObservations, catalog: dict) -> LoadResult:
                     )
 
     return LoadResult(
-        parameters=len(parameter_rows),
-        value_codes=len(code_rows),
         stations=len(station_rows),
         observations=len(observation_rows),
         warnings=warnings,

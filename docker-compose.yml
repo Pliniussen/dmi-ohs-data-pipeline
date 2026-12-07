@@ -30,10 +30,11 @@ services:
       DMI_STATION_IDS: ${DMI_STATION_IDS:-06120}
       DMI_INITIAL_LOOKBACK_HOURS: ${DMI_INITIAL_LOOKBACK_HOURS:-24}
     command: python -m dmi_ohs.main --every ${DMI_RUN_INTERVAL_MINUTES:-10}
-    # Never restart by itself. A Docker Desktop restart counts as a failure,
-    # so "on-failure" would bring the collector back without db. Start it
-    # with "docker compose up -d collector" so db is started first.
-    restart: "no"
+    # Come back after a crash or a Docker Desktop restart, until stopped with
+    # "docker compose stop". db has the same policy, so it comes back too. If
+    # the collector starts before db accepts connections, that run fails with
+    # a database error, which the loop survives, and the next run loads.
+    restart: unless-stopped
     # Pass "docker stop" on to Python so the collector stops at once.
     init: true
 
@@ -54,6 +55,8 @@ services:
 
   db:
     image: postgres:16
+    # Restart with Docker, so the collector is not left without a database.
+    restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB}
       TEST_POSTGRES_DB: ${TEST_POSTGRES_DB:-dmi_ohs_test}

@@ -114,12 +114,17 @@ erDiagram
 
 ### `dmi_ohs/load.py`
 
-- **`load(connection, parsed, catalog)`** forbereder katalog-, stations- og
-  observationsrækker; upserter de fire tabelgrupper i fremmednøgle-rækkefølge
-  inden for én transaktion; og returnerer antallet af indsendte inputrækker pr.
-  gruppe. Disse tal er ikke antallet af nyindsatte eller ændrede rækker i
+- **`upsert_catalog(connection, catalog)`** upserter katalogets parametre og
+  værdikoder i én transaktion og returnerer antallet af indsendte rækker. Den
+  kaldes én gang pr. kørsel, før stationerne indlæses.
+- **`load(connection, parsed)`** upserter stationer og derefter observationer
+  inden for én transaktion og returnerer antallet af indsendte inputrækker pr.
+  tabel. Disse tal er ikke antallet af nyindsatte eller ændrede rækker i
   databasen. Den advarer også, når en gemt station er flyttet, eller når en
   måling er gemt under mere end ét observations-ID.
+- Alle upserts springer rækker over, hvis de gemte værdier allerede er de samme
+  (`WHERE ... IS DISTINCT FROM`), så den genhentede overlap-time ikke skriver
+  rækkerne igen.
 - **`latest_observed_at(connection, station_id)`** returnerer tidspunktet for
   den nyeste gemte observation for en station.
 
@@ -132,15 +137,19 @@ erDiagram
   fjerner tomme værdier og gentagelser.
 - **`lookback_from_env()`** læser `DMI_INITIAL_LOOKBACK_HOURS` og afviser alt,
   der ikke er et positivt tal.
+- **`prepare(payload, catalog)`** parser én payload, fjerner parametre, der
+  mangler i kataloget, og udskriver advarsler.
 - **`load_payload(connection, payload, catalog)`** parser, filtrerer og indlæser
   én payload og udskriver dens advarsler.
-- **`run_api(fetch)`** henter og indlæser hver station i sin egen transaktion.
+- **`run_api(fetch)`** upserter kataloget én gang og henter og indlæser derefter
+  hver station i sin egen transaktion. Alle stationer deler én HTTP-session.
   En API-, input- eller databasefejl får kun den pågældende station til at
   fejle. Den returnerer hver stations `LoadResult` (eller `None`, når der ikke
   var nye observationer), og rejser `PipelineError` efter løkken, hvis nogen
   station fejlede.
-- **`run_file(input_path)`** indlæser en gemt JSON-fil og rejser
-  `PipelineError`, hvis filen mangler, eller dens indhold er ugyldigt.
+- **`run_file(input_path)`** tjekker hele filen, før den forbinder til
+  databasen, indlæser den derefter og rejser `PipelineError`, hvis filen
+  mangler, eller dens indhold er ugyldigt.
 - **`run_every(interval)`** tjekker indstillingerne én gang og kalder derefter
   `run_api()` hvert `interval`, indtil den stoppes. En kørsel, der fejler på
   grund af API'et eller databasen, rapporteres, og løkken venter på næste

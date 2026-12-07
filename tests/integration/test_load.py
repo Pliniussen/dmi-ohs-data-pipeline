@@ -10,7 +10,7 @@ import pytest
 
 from dmi_ohs.database import get_connection
 from dmi_ohs.extract_transform import Station, load_catalog, parse_observations
-from dmi_ohs.load import latest_observed_at, load
+from dmi_ohs.load import latest_observed_at, load, upsert_catalog
 from dmi_ohs import main
 from dmi_ohs.api import FetchError
 from dmi_ohs.main import PipelineError, run_api, run_file
@@ -45,35 +45,93 @@ def parsed():
     return parse_observations(json.loads(FIXTURE.read_text(encoding="utf-8")))
 
 
-def test_load_populates_tables(connection, parsed):
+@pytest.fixture
+def catalog(connection):
+    """The catalog, already stored, as load() expects."""
     catalog = load_catalog()
-    result = load(connection, parsed, catalog)
+    upsert_catalog(connection, catalog)
+    return catalog
 
-    assert result.observations == len(parsed.observations)
-    assert count(connection, "observations") == len(parsed.observations)
-    assert count(connection, "stations") == 1
+
+def row_versions(connection, table, key):
+    """Map each row's key to its xmin, the transaction that last wrote the row."""
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT {key}, xmin::text FROM {table}")
+        return dict(cursor.fetchall())
+
+
+def test_upsert_catalog_populates_tables(connection):
+    catalog = load_catalog()
+    result = upsert_catalog(connection, catalog)
+
+    assert result.parameters == len(catalog["parameters"])
     assert count(connection, "parameters") == len(catalog["parameters"])
     assert count(connection, "parameter_value_codes") == result.value_codes
 
 
-def test_load_is_idempotent(connection, parsed):
-    catalog = load_catalog()
-    load(connection, parsed, catalog)
-    load(connection, parsed, catalog)
+def test_load_populates_tables(connection, catalog, parsed):
+    result = load(connection, parsed)
+
+    assert result.observations == len(parsed.observations)
+    assert count(connection, "observations") == len(parsed.observations)
+    assert count(connection, "stations") == 1
+
+
+def test_load_is_idempotent(connection, catalog, parsed):
+    load(connection, parsed)
+    load(connection, parsed)
 
     assert count(connection, "observations") == len(parsed.observations)
     assert count(connection, "stations") == 1
+
+
+def test_unchanged_rows_are_not_rewritten(connection, catalog, parsed):
+    load(connection, parsed)
+    tables = [
+        ("observations", "observation_id"),
+        ("stations", "station_id"),
+        ("parameters", "parameter_id"),
+        ("parameter_value_codes", "parameter_id || '/' || code"),
+    ]
+    before = {table: row_versions(connection, table, key) for table, key in tables}
+
+    upsert_catalog(connection, catalog)
+    load(connection, parsed)
+
+    for table, key in tables:
+        assert row_versions(connection, table, key) == before[table], table
+
+
+def test_changed_observation_is_updated(connection, catalog, parsed):
+    load(connection, parsed)
+    first = parsed.observations[0]
+    before = row_versions(connection, "observations", "observation_id")
+
+    corrected = replace(first, value=Decimal("99.9"))
+    load(connection, replace(parsed, observations=[corrected]))
+
+    after = row_versions(connection, "observations", "observation_id")
+    assert after[first.observation_id] != before[first.observation_id]
+    # Only the changed row was rewritten.
+    del after[first.observation_id], before[first.observation_id]
+    assert after == before
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT value FROM observations WHERE observation_id = %s", (first.observation_id,)
+        )
+        assert cursor.fetchone() == (Decimal("99.9"),)
 
 
 def test_failed_load_rolls_back(connection, parsed):
     catalog = load_catalog()
     del catalog["parameters"]["temp_dew"]
+    upsert_catalog(connection, catalog)
 
+    # The station is written before the observation that breaks the foreign key.
     with pytest.raises(psycopg.errors.ForeignKeyViolation):
-        load(connection, parsed, catalog)
+        load(connection, parsed)
 
-    connection.rollback()
-    assert count(connection, "parameters") == 0
+    assert count(connection, "stations") == 0
     assert count(connection, "observations") == 0
 
 
@@ -84,12 +142,11 @@ def test_run_file_loads_sample(connection, parsed):
     assert count(connection, "observations") == len(parsed.observations)
 
 
-def test_station_move_is_overwritten_with_warning(connection, parsed):
-    catalog = load_catalog()
-    assert load(connection, parsed, catalog).warnings == []
+def test_station_move_is_overwritten_with_warning(connection, catalog, parsed):
+    assert load(connection, parsed).warnings == []
 
     moved = replace(parsed, stations=[Station("06120", Decimal("10.3304"), Decimal("55.4748"))])
-    result = load(connection, moved, catalog)
+    result = load(connection, moved)
 
     assert any("station 06120 moved" in warning for warning in result.warnings)
     with connection.cursor() as cursor:
@@ -97,21 +154,20 @@ def test_station_move_is_overwritten_with_warning(connection, parsed):
         assert cursor.fetchone() == (Decimal("10.3304"), Decimal("55.4748"))
 
 
-def test_duplicate_measurement_is_kept_with_warning(connection, parsed):
-    catalog = load_catalog()
-    load(connection, parsed, catalog)
+def test_duplicate_measurement_is_kept_with_warning(connection, catalog, parsed):
+    load(connection, parsed)
 
     first = parsed.observations[0]
     reissued = replace(parsed, observations=[replace(first, observation_id="reissued-id")])
-    result = load(connection, reissued, catalog)
+    result = load(connection, reissued)
 
     assert count(connection, "observations") == len(parsed.observations) + 1
     assert any("1 measurements are stored under more than one" in w for w in result.warnings)
 
 
-def test_latest_observed_at(connection, parsed):
+def test_latest_observed_at(connection, catalog, parsed):
     assert latest_observed_at(connection, "06120") is None
-    load(connection, parsed, load_catalog())
+    load(connection, parsed)
     assert latest_observed_at(connection, "06120") == max(o.observed_at for o in parsed.observations)
 
 
@@ -124,9 +180,11 @@ class FakeFetch:
     def __init__(self, payloads):
         self.payloads = payloads
         self.calls = []
+        self.sessions = []
 
-    def __call__(self, station_id, start, end):
+    def __call__(self, station_id, start, end, session=None):
         self.calls.append((station_id, start, end))
+        self.sessions.append(session)
         payload = self.payloads[station_id]
         if isinstance(payload, Exception):
             raise payload
@@ -166,9 +224,9 @@ def test_run_api_resumes_after_latest_observation(connection, parsed, payload, m
     assert count(connection, "observations") == len(parsed.observations)
 
 
-def test_run_api_loads_each_station_with_its_own_window(connection, parsed, payload, monkeypatch):
+def test_run_api_loads_each_station_with_its_own_window(connection, catalog, parsed, payload, monkeypatch):
     monkeypatch.setenv("DMI_STATION_IDS", "06120, 06180")
-    load(connection, parsed, load_catalog())
+    load(connection, parsed)
     fetch = FakeFetch({"06120": payload, "06180": as_station(payload, "06180")})
 
     results = run_api(fetch=fetch)
@@ -182,6 +240,25 @@ def test_run_api_loads_each_station_with_its_own_window(connection, parsed, payl
     assert second_end - second_start == timedelta(hours=24)
     assert count(connection, "stations") == 2
     assert count(connection, "observations") == 2 * len(parsed.observations)
+
+
+def test_run_api_stores_catalog_once_and_shares_one_session(connection, payload, monkeypatch):
+    monkeypatch.setenv("DMI_STATION_IDS", "06120,06180")
+    fetch = FakeFetch({"06120": payload, "06180": as_station(payload, "06180")})
+    catalog_calls = []
+    real_upsert_catalog = main.upsert_catalog
+
+    def counting_upsert_catalog(conn, catalog):
+        catalog_calls.append(catalog)
+        return real_upsert_catalog(conn, catalog)
+
+    monkeypatch.setattr(main, "upsert_catalog", counting_upsert_catalog)
+
+    run_api(fetch=fetch)
+
+    assert len(catalog_calls) == 1
+    first, second = fetch.sessions
+    assert first is not None and first is second
 
 
 def test_run_api_continues_after_a_failing_station(connection, parsed, payload, monkeypatch, capsys):
